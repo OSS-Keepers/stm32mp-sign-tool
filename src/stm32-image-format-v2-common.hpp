@@ -2,58 +2,48 @@
 #pragma once
 
 #include "stm32-image-format.hpp"
-#include "openssl-keys.hpp"
+#include "stm32-header-v2-layout.hpp"
 
 #include <cstddef>
-#include <cstdint>
+#include <memory>
 #include <optional>
+#include <string>
+#include <vector>
 
-// Shared header definitions for v2.0 and v2.2.
-class STM32ImageFormatV2Common : public STM32ImageFormat {
+class Logger;
+
+template <typename BaseHeader>
+class STM32ImageFormatV2Common final : public STM32ImageFormat {
 public:
     static constexpr std::size_t PUBLIC_KEY_COUNT = OpenSslKeys::PUBLIC_KEY_COUNT;
     static constexpr std::size_t HEADER_SIZE = 512;
     static constexpr std::size_t SIGNATURE_SIZE = 64;
 
-protected:
-    struct STM32AuthenticationExtensionV2Common {
-        uint32_t extension_type;
-        uint32_t extension_length;
-        uint32_t public_key_index;
-        uint32_t public_key_count;
-        uint32_t ecdsa_algorithm;
-        unsigned char ecdsa_public_key[OpenSslKeys::PUBLIC_KEY_SIZE];
-        unsigned char public_key_hashes[PUBLIC_KEY_COUNT][SHA256_DIGEST_LENGTH];
-    } __attribute__((packed));
+    STM32ImageFormatV2Common(std::shared_ptr<OpenSslKeys> openSslKeys,
+                            std::shared_ptr<Logger> logger,
+                            std::vector<std::string> publicKeyDescriptors = {},
+                            int publicKeyIndex = -1);
 
-    struct STM32DecryptionExtensionV2Common {
-        uint32_t extension_type;
-        uint32_t extension_length;
-        uint32_t key_size;
-        uint32_t derivation_constant;
-        unsigned char plaintext_hash[16];
-    } __attribute__((packed));
+    int verify(const std::vector<unsigned char>& image) override;
+    int sign(std::vector<unsigned char>& image, const std::string& keyDesc,
+             const std::optional<std::string>& passphrase) override;
 
-    struct STM32PaddingExtensionHeaderV2Common {
-        uint32_t extension_type;
-        uint32_t extension_length;
-        // Variable-length zero padding follows this fixed prefix.
-    } __attribute__((packed));
-
-    struct STM32PaddingExtensionV2Common {
-        STM32PaddingExtensionHeaderV2Common header;
-    };
-
-    // Logical representation; optional extensions are packed separately on disk.
-    template <typename BaseHeader>
-    struct STM32HeaderV2Common {
+private:
+    struct Header {
         BaseHeader base_header;
         std::optional<STM32AuthenticationExtensionV2Common> authentication_extension;
         std::optional<STM32DecryptionExtensionV2Common> decryption_extension;
         STM32PaddingExtensionV2Common padding_extension;
     };
 
-    static_assert(sizeof(STM32AuthenticationExtensionV2Common) == 340);
-    static_assert(sizeof(STM32DecryptionExtensionV2Common) == 32);
-    static_assert(sizeof(STM32PaddingExtensionHeaderV2Common) == 8);
+    Header unpackHeader(const std::vector<unsigned char>& image);
+    void repackHeader(std::vector<unsigned char>& image, const Header& header);
+    int prepareAuthenticationExtension(Header& header);
+    static std::vector<unsigned char> getSignedData(
+        const std::vector<unsigned char>& image, size_t hashEnd);
+
+    std::shared_ptr<OpenSslKeys> openSslKeys;
+    std::shared_ptr<Logger> logger;
+    std::vector<std::string> publicKeyDescriptors;
+    int publicKeyIndex;
 };

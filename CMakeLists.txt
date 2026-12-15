@@ -24,7 +24,7 @@ add_executable(
     src/stm32-image-format-factory.cpp
     src/stm32-image-format-v1.cpp
     src/stm32-image-format-v2.cpp
-    src/stm32-image-format-v2-2.cpp
+    src/stm32-image-format-v2-common.cpp
 )
 
 # Headers live next to the sources
@@ -65,7 +65,7 @@ add_executable(stm32mp-verify-test
     src/stm32-image-format-factory.cpp
     src/stm32-image-format-v1.cpp
     src/stm32-image-format-v2.cpp
-    src/stm32-image-format-v2-2.cpp
+    src/stm32-image-format-v2-common.cpp
     src/openssl-keys.cpp
     src/logger.cpp
 )
