@@ -40,7 +40,7 @@ STM32ImageFormatV2_2::unpackHeader(const std::vector<unsigned char>& image) {
     offset += sizeof(header.base_header);
 
     if ((header.base_header.option_flags & (1U << 0U)) != 0) {
-        STM32AuthenticationExtensionV2_2 authenticationExtension{};
+        STM32AuthenticationExtensionV2Common authenticationExtension{};
         std::memcpy(&authenticationExtension,
                     image.data() + offset,
                     sizeof(authenticationExtension));
@@ -49,7 +49,7 @@ STM32ImageFormatV2_2::unpackHeader(const std::vector<unsigned char>& image) {
     }
 
     if ((header.base_header.option_flags & (1U << 1U)) != 0) {
-        STM32DecryptionExtensionV2_2 decryptionExtension{};
+        STM32DecryptionExtensionV2Common decryptionExtension{};
         std::memcpy(&decryptionExtension,
                     image.data() + offset,
                     sizeof(decryptionExtension));
@@ -88,7 +88,7 @@ void STM32ImageFormatV2_2::repackHeader(std::vector<unsigned char>& image,
         offset += sizeof(header.decryption_extension.value());
     }
 
-    STM32PaddingExtensionHeaderV2_2 paddingHeader{};
+    STM32PaddingExtensionHeaderV2Common paddingHeader{};
     const unsigned char paddingExtensionType[4] = {'S', 'T', 0xff, 0xff};
     std::memcpy(&paddingHeader.extension_type,
                 paddingExtensionType,
@@ -131,7 +131,7 @@ int STM32ImageFormatV2_2::verify(const std::vector<unsigned char>& image) {
         return -1;
     }
 
-    const STM32AuthenticationExtensionV2_2& authenticationExtension =
+    const STM32AuthenticationExtensionV2Common& authenticationExtension =
         header.authentication_extension.value();
 
     const unsigned char authenticationExtensionType[4] = {'S', 'T', 0x00, 0x02};
@@ -166,7 +166,7 @@ int STM32ImageFormatV2_2::verify(const std::vector<unsigned char>& image) {
     }
 
     if (header.decryption_extension) {
-        const STM32DecryptionExtensionV2_2& decryptionExtension =
+        const STM32DecryptionExtensionV2Common& decryptionExtension =
             header.decryption_extension.value();
         const unsigned char decryptionExtensionType[4] = {'S', 'T', 0x00, 0x01};
         if (std::memcmp(&decryptionExtension.extension_type,
@@ -188,7 +188,7 @@ int STM32ImageFormatV2_2::verify(const std::vector<unsigned char>& image) {
         }
     }
 
-    const STM32PaddingExtensionHeaderV2_2& paddingExtension =
+    const STM32PaddingExtensionHeaderV2Common& paddingExtension =
         header.padding_extension.header;
     const unsigned char paddingExtensionType[4] = {'S', 'T', 0xff, 0xff};
     if (std::memcmp(&paddingExtension.extension_type,
@@ -450,7 +450,7 @@ int STM32ImageFormatV2_2::sign(
 }
 
 int STM32ImageFormatV2_2::prepareAuthenticationExtension(STM32HeaderV2_2& header) {
-    STM32AuthenticationExtensionV2_2 authenticationExtension{};
+    STM32AuthenticationExtensionV2Common authenticationExtension{};
 
     const unsigned char extensionType[4] = {'S', 'T', 0x00, 0x02};
     std::memcpy(&authenticationExtension.extension_type,

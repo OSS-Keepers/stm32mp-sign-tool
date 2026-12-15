@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
-#include "stm32-image-format.hpp"
-#include "openssl-keys.hpp"
+#include "stm32-image-format-v2-common.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -13,12 +12,8 @@
 
 class Logger;
 
-class STM32ImageFormatV2_2 : public STM32ImageFormat {
+class STM32ImageFormatV2_2 : public STM32ImageFormatV2Common {
 public:
-    static constexpr std::size_t PUBLIC_KEY_COUNT = OpenSslKeys::PUBLIC_KEY_COUNT;
-    static constexpr std::size_t HEADER_SIZE = 512;
-    static constexpr std::size_t SIGNATURE_SIZE = 64;
-
     STM32ImageFormatV2_2(std::shared_ptr<OpenSslKeys> openSslKeys,
                          std::shared_ptr<Logger> logger,
                          std::vector<std::string> publicKeyDescriptors = {},
@@ -53,43 +48,10 @@ private:
         uint32_t non_secure_payload_hash;
     } __attribute__((packed));
 
-    struct STM32AuthenticationExtensionV2_2 {
-        uint32_t extension_type;
-        uint32_t extension_length;
-        uint32_t public_key_index;
-        uint32_t public_key_count;
-        uint32_t ecdsa_algorithm;
-        unsigned char ecdsa_public_key[OpenSslKeys::PUBLIC_KEY_SIZE];
-        unsigned char public_key_hashes[PUBLIC_KEY_COUNT][SHA256_DIGEST_LENGTH];
-    } __attribute__((packed));
+    static_assert(sizeof(STM32BaseHeaderV2_2) == 128);
+    static_assert(offsetof(STM32BaseHeaderV2_2, non_secure_payload_length) == 120);
 
-    struct STM32DecryptionExtensionV2_2 {
-        uint32_t extension_type;
-        uint32_t extension_length;
-        uint32_t key_size;
-        uint32_t derivation_constant;
-        unsigned char plaintext_hash[16];
-    } __attribute__((packed));
-
-    struct STM32PaddingExtensionHeaderV2_2 {
-        uint32_t extension_type;
-        uint32_t extension_length;
-        // Variable-length zero padding follows this fixed prefix.
-    } __attribute__((packed));
-
-    struct STM32PaddingExtensionV2_2 {
-        STM32PaddingExtensionHeaderV2_2 header;
-    };
-
-    // Logical representation of the complete header. Unlike the packed
-    // structures above, this type does not represent one contiguous wire
-    // structure because the extensions are optional and padding is variable.
-    struct STM32HeaderV2_2 {
-        STM32BaseHeaderV2_2 base_header;
-        std::optional<STM32AuthenticationExtensionV2_2> authentication_extension;
-        std::optional<STM32DecryptionExtensionV2_2> decryption_extension;
-        STM32PaddingExtensionV2_2 padding_extension;
-    };
+    using STM32HeaderV2_2 = STM32HeaderV2Common<STM32BaseHeaderV2_2>;
 
     STM32HeaderV2_2 unpackHeader(const std::vector<unsigned char>& image);
     void repackHeader(std::vector<unsigned char>& image, const STM32HeaderV2_2& header);
