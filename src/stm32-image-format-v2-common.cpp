@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-#include "stm32-image-format-v2-2.hpp"
+#include "stm32-image-format-v2-common.hpp"
 
 #include "logger.hpp"
 #include "openssl-keys.hpp"
@@ -13,7 +13,8 @@
 #include <stdexcept>
 #include <utility>
 
-STM32ImageFormatV2_2::STM32ImageFormatV2_2(
+template <typename BaseHeader>
+STM32ImageFormatV2Common<BaseHeader>::STM32ImageFormatV2Common(
     std::shared_ptr<OpenSslKeys> openSslKeys,
     std::shared_ptr<Logger> logger,
     std::vector<std::string> publicKeyDescriptors,
@@ -30,17 +31,18 @@ STM32ImageFormatV2_2::STM32ImageFormatV2_2(
     }
 }
 
-STM32ImageFormatV2_2::STM32HeaderV2_2
-STM32ImageFormatV2_2::unpackHeader(const std::vector<unsigned char>& image) {
+template <typename BaseHeader>
+typename STM32ImageFormatV2Common<BaseHeader>::Header
+STM32ImageFormatV2Common<BaseHeader>::unpackHeader(const std::vector<unsigned char>& image) {
     assert(image.size() >= HEADER_SIZE);
-    STM32HeaderV2_2 header{};
+    Header header{};
     size_t offset = 0;
 
     std::memcpy(&header.base_header, image.data() + offset, sizeof(header.base_header));
     offset += sizeof(header.base_header);
 
     if ((header.base_header.option_flags & (1U << 0U)) != 0) {
-        STM32AuthenticationExtensionV2_2 authenticationExtension{};
+        STM32AuthenticationExtensionV2Common authenticationExtension{};
         std::memcpy(&authenticationExtension,
                     image.data() + offset,
                     sizeof(authenticationExtension));
@@ -49,7 +51,7 @@ STM32ImageFormatV2_2::unpackHeader(const std::vector<unsigned char>& image) {
     }
 
     if ((header.base_header.option_flags & (1U << 1U)) != 0) {
-        STM32DecryptionExtensionV2_2 decryptionExtension{};
+        STM32DecryptionExtensionV2Common decryptionExtension{};
         std::memcpy(&decryptionExtension,
                     image.data() + offset,
                     sizeof(decryptionExtension));
@@ -64,11 +66,12 @@ STM32ImageFormatV2_2::unpackHeader(const std::vector<unsigned char>& image) {
     return header;
 }
 
-void STM32ImageFormatV2_2::repackHeader(std::vector<unsigned char>& image,
-                                        const STM32HeaderV2_2& header) {
+template <typename BaseHeader>
+void STM32ImageFormatV2Common<BaseHeader>::repackHeader(std::vector<unsigned char>& image,
+                                        const Header& header) {
     size_t offset = 0;
 
-    STM32BaseHeaderV2_2 baseHeader = header.base_header;
+    BaseHeader baseHeader = header.base_header;
     baseHeader.option_flags |= 1U << 31U;
     baseHeader.extensions_length = static_cast<uint32_t>(HEADER_SIZE - sizeof(baseHeader));
     std::memcpy(image.data() + offset, &baseHeader, sizeof(baseHeader));
@@ -88,7 +91,7 @@ void STM32ImageFormatV2_2::repackHeader(std::vector<unsigned char>& image,
         offset += sizeof(header.decryption_extension.value());
     }
 
-    STM32PaddingExtensionHeaderV2_2 paddingHeader{};
+    STM32PaddingExtensionHeaderV2Common paddingHeader{};
     const unsigned char paddingExtensionType[4] = {'S', 'T', 0xff, 0xff};
     std::memcpy(&paddingHeader.extension_type,
                 paddingExtensionType,
@@ -100,38 +103,45 @@ void STM32ImageFormatV2_2::repackHeader(std::vector<unsigned char>& image,
     std::memset(image.data() + offset, 0, HEADER_SIZE - offset);
 }
 
-std::vector<unsigned char> STM32ImageFormatV2_2::getSignedData(
+template <typename BaseHeader>
+std::vector<unsigned char> STM32ImageFormatV2Common<BaseHeader>::getSignedData(
     const std::vector<unsigned char>& image, size_t hashEnd) {
-    // Non-secure payload metadata is excluded from the signature.
-    constexpr size_t signedHeaderEnd = offsetof(STM32BaseHeaderV2_2, non_secure_payload_length);
-    std::vector<unsigned char> data(
-        image.begin() + offsetof(STM32BaseHeaderV2_2, hdr_version),
-        image.begin() + signedHeaderEnd);
-    data.insert(data.end(), image.begin() + sizeof(STM32BaseHeaderV2_2),
-                image.begin() + static_cast<std::ptrdiff_t>(hashEnd));
-    return data;
+    if constexpr (BaseHeader::MINOR_VERSION == 0) {
+        return std::vector<unsigned char>(
+            image.begin() + offsetof(BaseHeader, hdr_version),
+            image.begin() + static_cast<std::ptrdiff_t>(hashEnd));
+    } else {
+        constexpr size_t signedHeaderEnd = offsetof(BaseHeader, non_secure_payload_length);
+        std::vector<unsigned char> data(
+            image.begin() + offsetof(BaseHeader, hdr_version),
+            image.begin() + static_cast<std::ptrdiff_t>(signedHeaderEnd));
+        data.insert(data.end(), image.begin() + sizeof(BaseHeader),
+                    image.begin() + static_cast<std::ptrdiff_t>(hashEnd));
+        return data;
+    }
 }
 
-int STM32ImageFormatV2_2::verify(const std::vector<unsigned char>& image) {
+template <typename BaseHeader>
+int STM32ImageFormatV2Common<BaseHeader>::verify(const std::vector<unsigned char>& image) {
     if (image.size() < HEADER_SIZE) {
-        std::cerr << "Image too short for an STM32 v2.2 header: got " << image.size()
+        std::cerr << "Image too short for an STM32 v2." << BaseHeader::MINOR_VERSION << " header: got " << image.size()
                   << " bytes" << std::endl;
         return -1;
     }
-    STM32HeaderV2_2 header = unpackHeader(image);
+    Header header = unpackHeader(image);
 
     if (!header.authentication_extension) {
-        std::cerr << "STM32 v2.2 image does not contain an authentication extension"
+        std::cerr << "STM32 v2." << BaseHeader::MINOR_VERSION << " image does not contain an authentication extension"
                   << std::endl;
         return -1;
     }
     if ((header.base_header.option_flags & (1U << 31U)) == 0) {
-        std::cerr << "STM32 v2.2 image does not have header padding enabled"
+        std::cerr << "STM32 v2." << BaseHeader::MINOR_VERSION << " image does not have header padding enabled"
                   << std::endl;
         return -1;
     }
 
-    const STM32AuthenticationExtensionV2_2& authenticationExtension =
+    const STM32AuthenticationExtensionV2Common& authenticationExtension =
         header.authentication_extension.value();
 
     const unsigned char authenticationExtensionType[4] = {'S', 'T', 0x00, 0x02};
@@ -166,7 +176,7 @@ int STM32ImageFormatV2_2::verify(const std::vector<unsigned char>& image) {
     }
 
     if (header.decryption_extension) {
-        const STM32DecryptionExtensionV2_2& decryptionExtension =
+        const STM32DecryptionExtensionV2Common& decryptionExtension =
             header.decryption_extension.value();
         const unsigned char decryptionExtensionType[4] = {'S', 'T', 0x00, 0x01};
         if (std::memcmp(&decryptionExtension.extension_type,
@@ -188,7 +198,7 @@ int STM32ImageFormatV2_2::verify(const std::vector<unsigned char>& image) {
         }
     }
 
-    const STM32PaddingExtensionHeaderV2_2& paddingExtension =
+    const STM32PaddingExtensionHeaderV2Common& paddingExtension =
         header.padding_extension.header;
     const unsigned char paddingExtensionType[4] = {'S', 'T', 0xff, 0xff};
     if (std::memcmp(&paddingExtension.extension_type,
@@ -325,25 +335,26 @@ int STM32ImageFormatV2_2::verify(const std::vector<unsigned char>& image) {
     return -1;
 }
 
-int STM32ImageFormatV2_2::sign(
+template <typename BaseHeader>
+int STM32ImageFormatV2Common<BaseHeader>::sign(
     std::vector<unsigned char>& image,
     const std::string& keyDesc,
     const std::optional<std::string>& passphrase) {
     if (image.size() < HEADER_SIZE) {
-        std::cerr << "Image too short for an STM32 v2.2 header: got " << image.size()
+        std::cerr << "Image too short for an STM32 v2." << BaseHeader::MINOR_VERSION << " header: got " << image.size()
                   << " bytes" << std::endl;
         return -1;
     }
     if (publicKeyDescriptors.size() != PUBLIC_KEY_COUNT) {
-        std::cerr << "STM32 header v2.2 requires exactly eight public keys (-K)" << std::endl;
+        std::cerr << "STM32 header v2." << BaseHeader::MINOR_VERSION << " requires exactly eight public keys (-K)" << std::endl;
         return -1;
     }
     if (publicKeyIndex == -1) {
-        std::cerr << "STM32 header v2.2 requires a public key index (-x)" << std::endl;
+        std::cerr << "STM32 header v2." << BaseHeader::MINOR_VERSION << " requires a public key index (-x)" << std::endl;
         return -1;
     }
     if (publicKeyIndex < 0 || publicKeyIndex >= static_cast<int>(PUBLIC_KEY_COUNT)) {
-        std::cerr << "STM32 header v2.2 public key index must be between 0 and 7" << std::endl;
+        std::cerr << "STM32 header v2." << BaseHeader::MINOR_VERSION << " public key index must be between 0 and 7" << std::endl;
         return -1;
     }
     EVP_PKEY* rawKey = nullptr;
@@ -353,7 +364,7 @@ int STM32ImageFormatV2_2::sign(
     }
     EvpPkeyPtr key(rawKey);
 
-    STM32HeaderV2_2 header = unpackHeader(image);
+    Header header = unpackHeader(image);
 
     std::memset(header.base_header.reserved, 0, sizeof(header.base_header.reserved));
     std::memset(header.base_header.padding, 0, sizeof(header.base_header.padding));
@@ -442,15 +453,16 @@ int STM32ImageFormatV2_2::sign(
     }
     logger->printHex("Signature", signature);
 
-    std::memcpy(image.data() + offsetof(STM32BaseHeaderV2_2, signature),
+    std::memcpy(image.data() + offsetof(BaseHeader, signature),
                 signature.data(),
                 signature.size());
 
     return verify(image);
 }
 
-int STM32ImageFormatV2_2::prepareAuthenticationExtension(STM32HeaderV2_2& header) {
-    STM32AuthenticationExtensionV2_2 authenticationExtension{};
+template <typename BaseHeader>
+int STM32ImageFormatV2Common<BaseHeader>::prepareAuthenticationExtension(Header& header) {
+    STM32AuthenticationExtensionV2Common authenticationExtension{};
 
     const unsigned char extensionType[4] = {'S', 'T', 0x00, 0x02};
     std::memcpy(&authenticationExtension.extension_type,
@@ -508,3 +520,6 @@ int STM32ImageFormatV2_2::prepareAuthenticationExtension(STM32HeaderV2_2& header
     header.base_header.option_flags |= 1U;
     return 0;
 }
+
+template class STM32ImageFormatV2Common<STM32BaseHeaderV2_0>;
+template class STM32ImageFormatV2Common<STM32BaseHeaderV2_2>;
